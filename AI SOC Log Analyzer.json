@@ -1,0 +1,312 @@
+{
+  "name": "AI SOC Log Analyzer content",
+  "nodes": [
+    {
+      "parameters": {
+        "modelId": {
+          "__rl": true,
+          "value": "gpt-4o-mini",
+          "mode": "list",
+          "cachedResultName": "GPT-4O-MINI"
+        },
+        "responses": {
+          "values": [
+            {
+              "content": "=Using:\nTimestamp: {{ $json.timestamp || \"N/A\" }}\nSource IP: {{ $json.source_ip || \"N/A\" }}\nEvent Type: {{ $json.event_type || \"N/A\" }}\nAttempts: {{ $json.attempts ?? \"N/A\" }}\n\nRules:\n1. Analyze all variable and make decision about the potential threat\n2. Report with the example format:\nSource IP: {{ $json.source_ip || \"N/A\" }}\nEvent: {{ $json.event_type || \"N/A\" }}\nSeverity: Critical (for instance)\nAnalysis Summary: (Give analysis of potential threat)\nRecommendation: (Give recommendation regarding to potential threat)\nAlternative Recommendation: (Another recommendation)"
+            }
+          ]
+        },
+        "builtInTools": {},
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.openAi",
+      "typeVersion": 2,
+      "position": [
+        448,
+        -160
+      ],
+      "id": "ca936294-1713-459e-936a-b9cbc92e8442",
+      "name": "Message a model",
+      "credentials": {
+        "openAiApi": {
+          "id": "dpWL5BbEGuckB1hl",
+          "name": "Post Only"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "sendTo": "name@gmail.com",
+        "subject": "Threat Alert!",
+        "message": "={{ $('Parse the Output').item.json.email_output }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        1248,
+        -160
+      ],
+      "id": "c41878f9-a746-43ad-b1cb-02d7effce519",
+      "name": "Send a message",
+      "webhookId": "710645f0-f59a-4ccc-a827-e3ddbcd98482",
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "RlVBnHW6NpJ7JBHo",
+          "name": "Post Only"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "679f3047-fd7f-47b3-b917-bb781b872eed",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        0,
+        -160
+      ],
+      "id": "write your own",
+      "name": "Webhook",
+      "webhookId": "write your own"
+    },
+    {
+      "parameters": {
+        "jsCode": "const items = $input.all();\n\nreturn items.map(item => {\n  // Handle different possible webhook structures\n  const data =\n    item.json.body ??        // most common (Webhook POST JSON)\n    item.json.data ??        // sometimes APIs wrap it here\n    item.json;               // fallback\n\n  return {\n    json: {\n      timestamp: data?.timestamp ?? null,\n      source_ip: data?.source_ip ?? null,\n      event_type: data?.event_type ?? null,\n      attempts: data?.attempts ?? 0\n    }\n  };\n});"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        224,
+        -160
+      ],
+      "id": "00dbbb73-e69f-4ed0-9e09-06d743a7e2a5",
+      "name": "Get JSON Structure"
+    },
+    {
+      "parameters": {
+        "jsCode": "const items = $input.all();\n\nfunction extract(raw, regex, fallback = \"\") {\n  const match = raw.match(regex);\n  if (!match || !match[1]) return fallback;\n  return String(match[1]).trim();\n}\n\nreturn items.map(item => {\n\n  const raw = item.json.output?.[0]?.content?.[0]?.text || \"\";\n\n  // Core fields\n  const source_ip =\n    extract(raw, /\\*\\*Source IP:\\*\\*\\s*([^\\n]+)/) ||\n    extract(raw, /Source IP:\\s*([^\\n]+)/);\n\n  const event =\n    extract(raw, /\\*\\*Event:\\*\\*\\s*([^\\n]+)/) ||\n    extract(raw, /Event:\\s*([^\\n]+)/);\n\n  const severity =\n    extract(raw, /\\*\\*Severity:\\*\\*\\s*([^\\n]+)/) ||\n    extract(raw, /Severity:\\s*([^\\n]+)/);\n\n  // Sections\n  const analysis_summary =\n    extract(raw, /\\*\\*Analysis Summary:\\*\\*\\s*([\\s\\S]*?)\\n\\n\\*\\*Recommendation:\\*\\*/) ||\n    extract(raw, /Analysis Summary:\\s*([\\s\\S]*?)\\n\\nRecommendation:/);\n\n  const recommendation =\n    extract(raw, /\\*\\*Recommendation:\\*\\*\\s*([\\s\\S]*?)\\n\\n\\*\\*Alternative Recommendation:\\*\\*/) ||\n    extract(raw, /Recommendation:\\s*([\\s\\S]*?)\\n\\nAlternative Recommendation:/);\n\n  const alternative_recommendation =\n    extract(raw, /\\*\\*Alternative Recommendation:\\*\\*\\s*([\\s\\S]*)/) ||\n    extract(raw, /Alternative Recommendation:\\s*([\\s\\S]*)/);\n\n  // Build output\n  let clean_output = `\nIncident Report\n\nSource IP: ${source_ip}\nEvent: ${event}\nSeverity: ${severity}\n\nAnalysis Summary:\n${analysis_summary}\n\nRecommendation:\n${recommendation}\n\nAlternative Recommendation:\n${alternative_recommendation}\n`.trim();\n\n  // ✅ Remove BOTH escaped and real newlines (without deleting text)\n  clean_output = clean_output\n    .replace(/\\\\n/g, \" \")   // remove literal \"\\n\"\n    .replace(/\\n/g, \" \")    // remove actual line breaks\n    .replace(/\\s{2,}/g, \" \") // normalize spaces\n    .trim();\n\n  const email_output = `\n    <b>🚨 Incident Report</b><br><br>\n    \n    <b>Source IP:</b> ${source_ip}<br>\n    <b>Event:</b> ${event}<br>\n    <b>Severity:</b> ${severity}<br><br>\n    \n    <b>📊 Analysis Summary:</b><br>\n    ${analysis_summary}<br><br>\n    \n    <b>🛡️ Recommendation:</b><br>\n    ${recommendation}<br><br>\n    \n    <b>🔁 Alternative Recommendation:</b><br>\n    ${alternative_recommendation}\n\n`.trim();\n\n\n  return {\n    json: {\n      source_ip,\n      event,\n      severity,\n      analysis_summary,\n      Recommendation: recommendation,\n      \"Alternative Recommendation\": alternative_recommendation,\n      email_output,\n    }\n  };\n});"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        800,
+        -160
+      ],
+      "id": "804faa35-5529-4fdb-a52e-c54ddf1f4172",
+      "name": "Parse the Output"
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "1gYMz6HimxnDN49ZPa0BlMwADtPKmI5i3gaClyaR2bQM",
+          "mode": "list",
+          "cachedResultName": "Logs Report",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1gYMz6HimxnDN49ZPa0BlMwADtPKmI5i3gaClyaR2bQM/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "gid=0",
+          "mode": "list",
+          "cachedResultName": "Sheet1",
+          "cachedResultUrl": "write your own"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Source IP": "={{ $json.source_ip }}",
+            "Event": "={{ $json.event }}",
+            "Attempts": "={{ $('Get JSON Structure').item.json.attempts }}",
+            "Timestamp": "={{ $('Get JSON Structure').item.json.timestamp }}",
+            "Severity": "={{ $json.severity }}",
+            "Analysis Summary": "={{ $json.analysis_summary }}",
+            "Recommendation": "={{ $json.Recommendation }}",
+            "Alternative Recommendation": "={{ $json['Alternative Recommendation'] }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "Source IP",
+              "displayName": "Source IP",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Event",
+              "displayName": "Event",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Attempts",
+              "displayName": "Attempts",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Timestamp",
+              "displayName": "Timestamp",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Severity",
+              "displayName": "Severity",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Analysis Summary",
+              "displayName": "Analysis Summary",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Recommendation",
+              "displayName": "Recommendation",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Alternative Recommendation",
+              "displayName": "Alternative Recommendation",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        1024,
+        -160
+      ],
+      "id": "cc5bc8e9-4a88-4355-bad8-5175b37d934c",
+      "name": "Write to Table",
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "iy02p8aG85aYlluL",
+          "name": "Post Only"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "content": "## Simple AI SOC Log Analyzer\nAn automated SOC log analysis workflow that ingests webhook security events, uses AI to assess threats, and generates structured reports for alerts, email notifications, and logging.",
+        "height": 368,
+        "width": 1632
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        -96,
+        -272
+      ],
+      "typeVersion": 1,
+      "id": "57941124-f2e9-4369-b6f0-43e966deb151",
+      "name": "Sticky Note"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Message a model": {
+      "main": [
+        [
+          {
+            "node": "Parse the Output",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Get JSON Structure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get JSON Structure": {
+      "main": [
+        [
+          {
+            "node": "Message a model",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse the Output": {
+      "main": [
+        [
+          {
+            "node": "Write to Table",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Write to Table": {
+      "main": [
+        [
+          {
+            "node": "Send a message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "versionId": "4fab0b15-75be-453a-a2b3-f0f1bb6a7788",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "f48b9ce99a222df8bcb8b3ee3e705591d5689ee63e6ca6533c9d92ae1becd0bd"
+  },
+  "id": "A8gihzJPSuJuVisD",
+  "tags": []
+}
